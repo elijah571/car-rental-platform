@@ -57,6 +57,8 @@ Each API exposes `/health` and `/ready`. See [`PROJECT_SPECIFICATION.md`](PROJEC
 
 The backend runs as one Render Web Service using [`backend/Dockerfile`](backend/Dockerfile) — all six services behind nginx on a single host. The fastest path is the [`render.yaml`](render.yaml) Blueprint (**New → Blueprint**), which also provisions the managed PostgreSQL database and Key Value (Redis) instance and generates the signing/API-key secrets; you then fill in the dashboard-only variables (`CORS_ALLOWED_ORIGINS`, Stripe, SMTP, `PLATFORM_ADMIN_EMAILS`). To set it up manually instead, set **Root Directory** to `backend`, **Dockerfile Path** to `Dockerfile`, and **Docker Build Context Directory** to `.`, add a Render PostgreSQL database and Key Value service, then add the runtime variables described in [`backend/README.md`](backend/README.md). Set `CORS_ALLOWED_ORIGINS` to the exact Vercel site origin, without a trailing slash.
 
+Render deploys a `master` commit only after every GitHub Actions check passes (`autoDeployTrigger: checksPass`). CI also builds this same Docker image and starts it with PostgreSQL and Redis. Run that check locally on Linux with `docker build -t drivewell-backend backend` and `backend/scripts/smoke_test_image.sh drivewell-backend`; it uses `DATABASE_URL` and `REDIS_URL` when they are set, so point them at throwaway databases.
+
 After the first Render deploy:
 
 1. Create the administrator in the Render **Shell** tab: `cd /app/services/auth-service && .venv/bin/python -m app.seed_admin`. The email must be listed in `PLATFORM_ADMIN_EMAILS`.

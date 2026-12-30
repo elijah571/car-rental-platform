@@ -18,7 +18,8 @@ services:
     # `standard` (2 GB) is the safe default; `starter` (512 MB) will likely OOM.
     plan: standard
     healthCheckPath: /health
-    autoDeploy: true
+    # Deploy a commit only after every GitHub Actions check on it has passed.
+    autoDeployTrigger: checksPass
     envVars:
       - key: PORT
         value: "10000"

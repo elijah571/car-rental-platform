@@ -2,7 +2,13 @@ name: Service CI
 
 on:
   push:
+    branches: [master]
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel outdated pull request runs, but let every master commit finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -12,9 +18,9 @@ jobs:
     name: Frontend typecheck and production build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -26,6 +32,12 @@ jobs:
 
       - name: Typecheck and build frontend
         working-directory: frontend
+        env:
+          # Placeholders: the real values are set in Vercel.
+          VITE_AUTH_API_URL: https://backend.example.com/api/auth
+          VITE_CAR_API_URL: https://backend.example.com/api/cars
+          VITE_BOOKING_API_URL: https://backend.example.com/api/bookings
+          VITE_STRIPE_PUBLISHABLE_KEY: pk_test_ci_placeholder
         run: npm run build
 
   service:
@@ -74,9 +86,9 @@ jobs:
       POSTGRES_PORT: 5432
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -104,3 +116,41 @@ jobs:
         env:
           PYTHONPATH: backend/shared/platform-security
         run: uv run --project backend/services/booking-service pytest -q backend/shared/platform-security/tests
+
+  docker:
+    name: Render Docker image build and startup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: car_rental_ci
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: car_rental_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U car_rental_ci -d car_rental_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image that Render deploys
+        run: docker build -t drivewell-backend:ci backend
+
+      - name: Start the image and check all six services
+        run: bash backend/scripts/smoke_test_image.sh drivewell-backend:ci
