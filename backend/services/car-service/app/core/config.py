@@ -53,6 +53,7 @@ class Settings(BaseSettings):
         env_file=_ENV_FILE,
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     _validate_secret = field_validator("jwt_secret", mode="after")(_validate_signing_secret)

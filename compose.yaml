@@ -47,6 +47,7 @@ services:
       <<: *database-environment
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set in .env}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET must be set in .env}
+      KYC_ENCRYPTION_KEY: ${KYC_ENCRYPTION_KEY:-}
       JWT_ACCESS_EXPIRE: ${JWT_ACCESS_EXPIRE:-50m}
       JWT_REFRESH_EXPIRE: ${JWT_REFRESH_EXPIRE:-7d}
       NODE_ENV: ${NODE_ENV:-development}

@@ -1,13 +1,14 @@
+import base64
 from datetime import UTC, datetime
 from pathlib import PurePath
 from uuid import UUID
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import APIRouter, Depends, File, Header, HTTPException, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,17 +23,20 @@ ALLOWED_TYPES = {"application/pdf", "image/jpeg", "image/png"}
 DOCUMENT_TYPES = {"driver_license", "identity_document"}
 
 
-def _fernet() -> Fernet:
-    # Prefer a dedicated KYC encryption key so document-at-rest confidentiality
-    # can be rotated independently of the JWT signing secret (and so a JWT secret
-    # compromise does not expose stored identity documents). Fall back to the
-    # JWT-derived key for backward compatibility when KYC_ENCRYPTION_KEY is unset.
-    settings = get_settings()
-    source = settings.kyc_encryption_key or settings.jwt_secret
-    secret = source.get_secret_value().encode()
-    key = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"drivewell-kyc-v1", info=b"private-document-storage").derive(secret)
-    import base64
+def _derive_fernet(source: SecretStr) -> Fernet:
+    key = HKDF(
+        algorithm=hashes.SHA256(), length=32, salt=b"drivewell-kyc-v1", info=b"private-document-storage"
+    ).derive(source.get_secret_value().encode())
     return Fernet(base64.urlsafe_b64encode(key))
+
+
+def _fernet() -> MultiFernet:
+    # New documents use KYC_ENCRYPTION_KEY when it is set. The JWT-derived key
+    # stays as a second option for reading documents saved before that key existed.
+    # Do not rotate JWT_SECRET until those older documents have been re-uploaded.
+    settings = get_settings()
+    sources = [source for source in (settings.kyc_encryption_key, settings.jwt_secret) if source]
+    return MultiFernet([_derive_fernet(source) for source in sources])
 
 
 def _identity(authorization: str | None) -> tuple[UUID, str]:

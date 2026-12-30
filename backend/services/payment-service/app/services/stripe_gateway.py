@@ -26,8 +26,9 @@ def retrieve_payment_intent(intent_id: str):
     return _client().v1.payment_intents.retrieve(intent_id)
 
 
-def construct_webhook_event(payload: bytes, signature: str):
+def construct_webhook_event(payload: bytes, signature: str) -> dict:
     secret = get_settings().stripe_webhook_secret
     if not secret:
         raise RuntimeError("STRIPE_WEBHOOK_SECRET is not configured")
-    return stripe.Webhook.construct_event(payload, signature, secret)
+    # Current Stripe objects are not dicts, so convert before the API uses .get().
+    return stripe.Webhook.construct_event(payload, signature, secret).to_dict()

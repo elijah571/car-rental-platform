@@ -64,7 +64,7 @@ class Settings(BaseSettings):
         validation_alias="CORS_ALLOWED_ORIGINS",
     )
 
-    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore", hide_input_in_errors=True)
 
     _validate_secrets = field_validator("jwt_secret", "jwt_refresh_secret", mode="after")(_validate_signing_secret)
 
