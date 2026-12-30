@@ -29,40 +29,59 @@ const rawBaseQuery = fetchBaseQuery({
   },
 });
 
+type RefreshResult = 'refreshed' | 'rejected' | 'unavailable';
+
 // Single-flight refresh: concurrent 401s share one refresh attempt so a rotating
 // refresh token is not invalidated by parallel refreshes.
-let refreshPromise: Promise<boolean> | null = null;
-async function runRefresh(): Promise<boolean> {
+let refreshPromise: Promise<RefreshResult> | null = null;
+async function runRefresh(): Promise<RefreshResult> {
   const refreshToken = tokenStore.getRefresh();
-  if (!refreshToken) return false;
+  if (!refreshToken) return 'rejected';
   try {
     const response = await fetch(`${authBase}/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
     });
-    if (!response.ok) return false;
+    if (response.status === 401) {
+      // Another tab may have already swapped this token for a new one.
+      const current = tokenStore.getRefresh();
+      return current && current !== refreshToken ? 'refreshed' : 'rejected';
+    }
+    if (!response.ok) return 'unavailable';
     const tokens = (await response.json())?.tokens;
-    if (!tokens?.AccessToken) return false;
+    if (!tokens?.AccessToken) return 'unavailable';
     tokenStore.set(tokens.AccessToken);
     if (tokens.RefreshToken) tokenStore.setRefresh(tokens.RefreshToken);
-    return true;
+    return 'refreshed';
   } catch {
-    return false;
+    return 'unavailable';
   }
 }
 
+// Returns true when the caller should retry. The session is only cleared when the
+// backend rejects the refresh token, not when the backend is restarting or offline.
+async function reauthenticate(): Promise<boolean> {
+  if (!tokenStore.getRefresh()) return false;
+  if (!refreshPromise) refreshPromise = runRefresh().finally(() => { refreshPromise = null; });
+  const outcome = await refreshPromise;
+  if (outcome === 'rejected' && tokenStore.getRefresh()) {
+    tokenStore.clear();
+    tokenStore.clearRefresh();
+    window.dispatchEvent(new CustomEvent('drivewell:session-expired'));
+  }
+  return outcome === 'refreshed';
+}
+
 const baseQueryWithReauth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (args, apiCtx, extraOptions) => {
-  let result = await rawBaseQuery(args, apiCtx, extraOptions);
-  if (result.error?.status === 401 && tokenStore.getRefresh()) {
-    if (!refreshPromise) refreshPromise = runRefresh().finally(() => { refreshPromise = null; });
-    if (await refreshPromise) {
-      result = await rawBaseQuery(args, apiCtx, extraOptions);
-    } else {
-      tokenStore.clear();
-      tokenStore.clearRefresh();
-      window.dispatchEvent(new CustomEvent('drivewell:session-expired'));
-    }
+  const result = await rawBaseQuery(args, apiCtx, extraOptions);
+  // A 401 from sign-in means a wrong password, not an expired session.
+  const url = typeof args === 'string' ? args : args.url;
+  if (result.error?.status !== 401 || url === `${authBase}/login`) return result;
+  const hadSession = Boolean(tokenStore.getRefresh());
+  if (await reauthenticate()) return rawBaseQuery(args, apiCtx, extraOptions);
+  if (hadSession && !tokenStore.getRefresh()) {
+    return { error: { status: 401, data: { detail: 'Your session expired. Please sign in again.' } } };
   }
   return result;
 };
@@ -111,7 +130,9 @@ export const api = {
   kycReviews() { return get<KycReview[]>(`${authBase}/admin/kyc`); },
   reviewKycDocument(id: string, decision: 'approved' | 'rejected', note: string) { return post(`${authBase}/admin/kyc/documents/${id}/review`, { decision, note }, 'POST', undefined, `Document ${decision}.`); },
   async kycDocument(id: string) {
-    const response = await fetch(`${authBase}/admin/kyc/documents/${id}`, { headers: { Authorization: `Bearer ${tokenStore.get()}` }, cache: 'no-store' });
+    const load = () => fetch(`${authBase}/admin/kyc/documents/${id}`, { headers: { Authorization: `Bearer ${tokenStore.get()}` }, cache: 'no-store' });
+    let response = await load();
+    if (response.status === 401 && await reauthenticate()) response = await load();
     if (!response.ok) throw new Error('Could not load the private verification document.');
     return URL.createObjectURL(await response.blob());
   },

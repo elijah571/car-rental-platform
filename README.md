@@ -57,6 +57,13 @@ Each API exposes `/health` and `/ready`. See [`PROJECT_SPECIFICATION.md`](PROJEC
 
 The backend runs as one Render Web Service using [`backend/Dockerfile`](backend/Dockerfile) — all six services behind nginx on a single host. The fastest path is the [`render.yaml`](render.yaml) Blueprint (**New → Blueprint**), which also provisions the managed PostgreSQL database and Key Value (Redis) instance and generates the signing/API-key secrets; you then fill in the dashboard-only variables (`CORS_ALLOWED_ORIGINS`, Stripe, SMTP, `PLATFORM_ADMIN_EMAILS`). To set it up manually instead, set **Root Directory** to `backend`, **Dockerfile Path** to `Dockerfile`, and **Docker Build Context Directory** to `.`, add a Render PostgreSQL database and Key Value service, then add the runtime variables described in [`backend/README.md`](backend/README.md). Set `CORS_ALLOWED_ORIGINS` to the exact Vercel site origin, without a trailing slash.
 
+After the first Render deploy:
+
+1. Create the administrator in the Render **Shell** tab: `cd /app/services/auth-service && .venv/bin/python -m app.seed_admin`. The email must be listed in `PLATFORM_ADMIN_EMAILS`.
+2. In Stripe, add a webhook endpoint for `https://<render-host>/api/payments/webhooks/stripe` with the `payment_intent.succeeded`, `payment_intent.payment_failed`, `payment_intent.canceled`, `payment_intent.processing`, and `payment_intent.requires_action` events. Copy its signing secret into `STRIPE_WEBHOOK_SECRET`.
+
+Keep `JWT_SECRET` unchanged while any KYC document saved before `KYC_ENCRYPTION_KEY` was set still needs to be opened.
+
 Create a Vercel project for this repository with **Root Directory** `frontend`. [`frontend/vercel.json`](frontend/vercel.json) sets `npm ci`, `npm run build`, and `dist`, and routes app deep links to the SPA. Add the following variables for Production in Vercel Project Settings → Environment Variables (and Preview only when needed):
 
 | Variable | Value |

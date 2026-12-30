@@ -21,7 +21,8 @@ COPY . /app
 RUN for service in auth booking car notification payment receipt; do \
       uv sync --project "/app/services/${service}-service" --locked --no-dev; \
     done \
-    && rm -f /etc/nginx/sites-enabled/default
+    && rm -f /etc/nginx/sites-enabled/default \
+    && useradd --create-home --uid 10001 appuser
 
 COPY deploy/nginx.conf.template /etc/nginx/templates/backend.conf.template
 COPY deploy/supervisord.conf /etc/supervisor/conf.d/backend.conf

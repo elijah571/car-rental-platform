@@ -84,7 +84,8 @@ services:
   - type: keyvalue
     name: drivewell-redis
     plan: free
-    maxmemoryPolicy: allkeys-lru
+    # Holds login sessions and attempt counters, so it must never evict keys.
+    maxmemoryPolicy: noeviction
     ipAllowList: []
 
 databases:

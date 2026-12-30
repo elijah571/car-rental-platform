@@ -179,10 +179,12 @@ async def resend_code(payload: ResendCodeRequest, db: AsyncSession = Depends(get
 @router.post("/login")
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     email = str(payload.email).strip().lower()
-    redis = get_redis()
     # Throttle sign-in attempts per account to prevent password brute force.
     attempts_key = f"auth:login-attempts:{email}"
     try:
+        redis = get_redis()
+        # Create the counter with its expiry first, so it can never lock an account forever.
+        await redis.set(attempts_key, "0", ex=900, nx=True)
         attempts = await redis.incr(attempts_key)
         if attempts == 1:
             await redis.expire(attempts_key, 900)
