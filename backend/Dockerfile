@@ -19,7 +19,7 @@ WORKDIR /app
 COPY . /app
 
 RUN for service in auth booking car notification payment receipt; do \
-      uv sync --project "/app/services/${service}-service" --locked --no-dev; \
+      uv sync --project "/app/services/${service}-service" --locked --no-dev || exit 1; \
     done \
     && rm -f /etc/nginx/sites-enabled/default \
     && useradd --create-home --uid 10001 appuser
