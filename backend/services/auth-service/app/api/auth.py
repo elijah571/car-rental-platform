@@ -95,7 +95,13 @@ async def register(payload: SignUpRequest, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
 
     settings = get_settings()
-    role = "platform-admin" if email in settings.admin_email_set else "customer"
+    # Administrator accounts are provisioned out-of-band via seed_admin.py (or an
+    # existing admin promoting the account). Never mint platform-admin from an
+    # unauthenticated self-service registration. Mirror the "already exists"
+    # response so reserved emails are not enumerable.
+    if email in settings.admin_email_set:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    role = "customer"
     user = await repository.create_user(
         auth_subject=str(uuid4()),
         email=email,
@@ -173,6 +179,17 @@ async def resend_code(payload: ResendCodeRequest, db: AsyncSession = Depends(get
 @router.post("/login")
 async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     email = str(payload.email).strip().lower()
+    redis = get_redis()
+    # Throttle sign-in attempts per account to prevent password brute force.
+    attempts_key = f"auth:login-attempts:{email}"
+    try:
+        attempts = await redis.incr(attempts_key)
+        if attempts == 1:
+            await redis.expire(attempts_key, 900)
+    except RedisError as exc:
+        raise local_auth.unavailable(exc) from exc
+    if attempts > 10:
+        raise HTTPException(status_code=429, detail="Too many sign-in attempts. Wait 15 minutes and try again.")
     user = await UserRepository(db).get_by_email(email)
     if user is None or not await run_in_threadpool(verify_password, payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="The email or password is incorrect.")
@@ -181,7 +198,8 @@ async def login(payload: LoginRequest, db: AsyncSession = Depends(get_db)):
     if not user.is_active:
         raise HTTPException(status_code=403, detail="This account is disabled.")
     try:
-        refresh_token = await local_auth.issue_refresh_token(user, get_redis())
+        await redis.delete(attempts_key)
+        refresh_token = await local_auth.issue_refresh_token(user, redis)
     except RedisError as exc:
         raise local_auth.unavailable(exc) from exc
     return {
@@ -220,16 +238,22 @@ async def logout(payload: LogoutRequest):
 @router.post("/forgot-password", response_model=MessageResponse)
 async def forgot_password(payload: ResendCodeRequest, db: AsyncSession = Depends(get_db)):
     email = str(payload.email).strip().lower()
-    user = await UserRepository(db).get_by_email(email)
     generic = "If an active account exists for this email, a password reset code was sent."
-    if user is None or not user.is_active or not user.is_email_verified:
-        return MessageResponse(message=generic)
     settings = get_settings()
+    # Apply the per-email throttle BEFORE looking up the account so that a
+    # rate-limited request is indistinguishable from an unknown account: both
+    # return the same generic 200 and neither reveals whether the email exists.
     try:
         redis = get_redis()
         allowed = await redis.set(f"auth:password-reset-limit:{email}", "1", ex=60, nx=True)
-        if not allowed:
-            raise HTTPException(status_code=429, detail="Wait one minute before requesting another reset code.")
+    except RedisError as exc:
+        raise local_auth.unavailable(exc) from exc
+    if not allowed:
+        return MessageResponse(message=generic)
+    user = await UserRepository(db).get_by_email(email)
+    if user is None or not user.is_active or not user.is_email_verified:
+        return MessageResponse(message=generic)
+    try:
         code = await local_auth.issue_reset_code(email, redis)
     except RedisError as exc:
         raise local_auth.unavailable(exc) from exc

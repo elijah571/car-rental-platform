@@ -1,4 +1,6 @@
+import logging
 from datetime import UTC, datetime
+from decimal import InvalidOperation
 from typing import Literal
 from uuid import UUID
 
@@ -26,6 +28,8 @@ from app.schemas.booking import (
 from app.services.pricing import calculate_rental_price
 from app.services.lifecycle import next_booking_status
 from platform_security import CognitoIdentity
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/bookings", tags=["Bookings"])
 
@@ -254,22 +258,38 @@ async def list_available_vehicles(
     expired = await repository.expire_pending_holds()
     if expired:
         await session.commit()
+    # Parse vehicle ids defensively so one malformed inventory row cannot 500
+    # the entire catalog request.
+    parsed: list[tuple[UUID, dict]] = []
+    for vehicle in vehicles:
+        try:
+            parsed.append((UUID(vehicle["id"]), vehicle))
+        except (KeyError, ValueError, TypeError):
+            logger.warning("Skipping malformed vehicle row in availability response")
     unavailable = await repository.unavailable_vehicle_ids(
-        [UUID(vehicle["id"]) for vehicle in vehicles],
+        [vehicle_id for vehicle_id, _ in parsed],
         pickup_at=window.pickup_at,
         return_at=window.return_at,
     )
-    return [
-        AvailableVehicle.model_validate({
-            **vehicle,
-            "rental_total_minor": calculate_rental_price(
+    available: list[AvailableVehicle] = []
+    for vehicle_id, vehicle in parsed:
+        if vehicle_id in unavailable:
+            continue
+        try:
+            rental_total_minor = calculate_rental_price(
                 window.pickup_at, window.return_at, vehicle["hourly_rate"]
-            ),
-            "rental_currency": "USD",
-        })
-        for vehicle in vehicles
-        if UUID(vehicle["id"]) not in unavailable
-    ]
+            )
+        except (KeyError, ValueError, TypeError, InvalidOperation):
+            logger.warning("Skipping vehicle %s with invalid pricing data", vehicle_id)
+            continue
+        available.append(
+            AvailableVehicle.model_validate({
+                **vehicle,
+                "rental_total_minor": rental_total_minor,
+                "rental_currency": "USD",
+            })
+        )
+    return available
 
 
 @router.post("/{booking_id}/payment-intent", response_model=PaymentIntentResult)

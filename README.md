@@ -6,6 +6,8 @@ The repository is split into a browser frontend and a Python microservice backen
 - [`backend/`](backend/README.md) — FastAPI services for identity, cars, bookings, payments, receipts, and notifications.
 - `compose.yaml` — local PostgreSQL, Redis, and all six backend APIs.
 
+For AWS deployment, see [`infra/aws/README.md`](infra/aws/README.md) for the ECS Fargate, RDS, ElastiCache, and Amplify setup.
+
 ## Run locally
 
 Copy `.env.example` to `.env`, set PostgreSQL credentials and integration credentials, then start the backend:
@@ -53,7 +55,7 @@ The smoke check creates a temporary vehicle and ticket; the vehicle is retired a
 Each API exposes `/health` and `/ready`. See [`PROJECT_SPECIFICATION.md`](PROJECT_SPECIFICATION.md) for requirements, status, and open deployment and policy decisions.
 # Deploy to Render and Vercel
 
-The backend can run as one Render Web Service using [`backend/Dockerfile`](backend/Dockerfile). In the Render dashboard set **Root Directory** to `backend`, **Dockerfile Path** to `Dockerfile`, and **Docker Build Context Directory** to `.`. Configure a Render PostgreSQL database and Redis-compatible Key Value service, then add the runtime variables described in [`backend/README.md`](backend/README.md). Set `CORS_ALLOWED_ORIGINS` to the exact Vercel site origin, without a trailing slash.
+The backend runs as one Render Web Service using [`backend/Dockerfile`](backend/Dockerfile) — all six services behind nginx on a single host. The fastest path is the [`render.yaml`](render.yaml) Blueprint (**New → Blueprint**), which also provisions the managed PostgreSQL database and Key Value (Redis) instance and generates the signing/API-key secrets; you then fill in the dashboard-only variables (`CORS_ALLOWED_ORIGINS`, Stripe, SMTP, `PLATFORM_ADMIN_EMAILS`). To set it up manually instead, set **Root Directory** to `backend`, **Dockerfile Path** to `Dockerfile`, and **Docker Build Context Directory** to `.`, add a Render PostgreSQL database and Key Value service, then add the runtime variables described in [`backend/README.md`](backend/README.md). Set `CORS_ALLOWED_ORIGINS` to the exact Vercel site origin, without a trailing slash.
 
 Create a Vercel project for this repository with **Root Directory** `frontend`. [`frontend/vercel.json`](frontend/vercel.json) sets `npm ci`, `npm run build`, and `dist`, and routes app deep links to the SPA. Add the following variables for Production in Vercel Project Settings → Environment Variables (and Preview only when needed):
 

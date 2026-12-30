@@ -11,13 +11,21 @@ from app.core.database import get_sessionmaker
 from app.repositories import BookingRepository
 
 logger = logging.getLogger(__name__)
+# Best-effort in-process dedup so we don't re-POST the same alert every cycle.
+# The notification service's Idempotency-Key is the authoritative dedup, so this
+# set is only an optimization — it is bounded to cap memory and may be cleared.
 _accepted_alert_keys: set[str] = set()
+_MAX_TRACKED_ALERT_KEYS = 10_000
 
 
 def _format_utc(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=UTC)
-    return value.astimezone(UTC).strftime("%A, %B %-d at %-I:%M %p UTC")
+    value = value.astimezone(UTC)
+    # Avoid glibc-only strftime specifiers (%-d / %-I) that break on musl/macOS.
+    hour12 = value.hour % 12 or 12
+    meridiem = "AM" if value.hour < 12 else "PM"
+    return value.strftime("%A, %B ") + f"{value.day} at {hour12}:{value.minute:02d} {meridiem} UTC"
 
 
 async def _queue_email(
@@ -48,6 +56,8 @@ async def _queue_email(
         },
     )
     response.raise_for_status()
+    if len(_accepted_alert_keys) >= _MAX_TRACKED_ALERT_KEYS:
+        _accepted_alert_keys.clear()
     _accepted_alert_keys.add(idempotency_key)
 
 

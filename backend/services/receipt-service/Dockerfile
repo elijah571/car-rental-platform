@@ -11,7 +11,10 @@ COPY services/receipt-service/alembic.ini ./alembic.ini
 COPY services/receipt-service/alembic ./alembic
 
 RUN pip install --no-cache-dir uv \
-    && uv sync --locked --no-dev
+    && uv sync --locked --no-dev \
+    && useradd --create-home --uid 10001 appuser \
+    && chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 8005
 

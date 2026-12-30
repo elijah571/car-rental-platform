@@ -11,7 +11,10 @@ COPY services/notification-service/alembic.ini ./alembic.ini
 COPY services/notification-service/alembic ./alembic
 
 RUN pip install --no-cache-dir uv \
-    && uv sync --locked --no-dev
+    && uv sync --locked --no-dev \
+    && useradd --create-home --uid 10001 appuser \
+    && chown -R appuser:appuser /app
+USER appuser
 
 EXPOSE 8003
 

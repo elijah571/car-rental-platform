@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +10,13 @@ _ENV_FILE = next(
     (parent / ".env" for parent in Path(__file__).resolve().parents if (parent / ".env.example").is_file()),
     Path(".env"),
 )
+
+
+def _validate_signing_secret(value: SecretStr) -> SecretStr:
+    secret = value.get_secret_value()
+    if len(secret) < 32 or "replace_with" in secret.lower() or "replace_me" in secret.lower():
+        raise ValueError("must be at least 32 characters and not a placeholder value")
+    return value
 
 
 def _async_database_url(url: str) -> str:
@@ -47,6 +54,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    _validate_secret = field_validator("jwt_secret", mode="after")(_validate_signing_secret)
 
     @property
     def database_configured(self) -> bool:

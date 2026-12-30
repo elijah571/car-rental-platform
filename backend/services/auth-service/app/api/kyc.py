@@ -23,9 +23,13 @@ DOCUMENT_TYPES = {"driver_license", "identity_document"}
 
 
 def _fernet() -> Fernet:
-    # Derive a dedicated encryption key from the deployment JWT secret. The
-    # HKDF context separates this key from token signing use.
-    secret = get_settings().jwt_secret.get_secret_value().encode()
+    # Prefer a dedicated KYC encryption key so document-at-rest confidentiality
+    # can be rotated independently of the JWT signing secret (and so a JWT secret
+    # compromise does not expose stored identity documents). Fall back to the
+    # JWT-derived key for backward compatibility when KYC_ENCRYPTION_KEY is unset.
+    settings = get_settings()
+    source = settings.kyc_encryption_key or settings.jwt_secret
+    secret = source.get_secret_value().encode()
     key = HKDF(algorithm=hashes.SHA256(), length=32, salt=b"drivewell-kyc-v1", info=b"private-document-storage").derive(secret)
     import base64
     return Fernet(base64.urlsafe_b64encode(key))
