@@ -92,6 +92,8 @@ def test_booking_creation_rejects_a_rental_after_active_booking_end():
                 vehicle_id=vehicle_id,
                 pickup_at=now + timedelta(days=1),
                 return_at=now + timedelta(days=2),
+                agreement_accepted=True,
+                agreement_version="draft-1",
             )
             booking = await BookingRepository(session).create(
                 payload,

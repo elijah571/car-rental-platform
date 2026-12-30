@@ -76,8 +76,18 @@ export default function App() {
       if (detail?.message) showToast(detail.type, detail.message);
     };
     window.addEventListener('drivewell:toast', onToast);
+    const onSessionExpired = () => {
+      localStorage.removeItem('drivewell_email');
+      localStorage.removeItem('drivewell_role');
+      setAccountEmail('');
+      setBookings([]);
+      setView('login');
+      showToast('error', 'Your session expired. Please sign in again.');
+    };
+    window.addEventListener('drivewell:session-expired', onSessionExpired);
     return () => {
       window.removeEventListener('drivewell:toast', onToast);
+      window.removeEventListener('drivewell:session-expired', onSessionExpired);
       window.clearTimeout(toastTimer.current);
     };
   }, []);

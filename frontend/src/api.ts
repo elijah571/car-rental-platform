@@ -1,4 +1,5 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
+import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
 import type { Booking, Receipt, SupportTicket, Vehicle } from './types';
 
 const authBase = import.meta.env.VITE_AUTH_API_URL || '/api/auth';
@@ -19,16 +20,56 @@ type ToastDetail = { type: 'success' | 'error'; message: string };
 function announceToast(detail: ToastDetail) {
   window.dispatchEvent(new CustomEvent<ToastDetail>('drivewell:toast', { detail }));
 }
+const rawBaseQuery = fetchBaseQuery({
+  baseUrl: '',
+  prepareHeaders: (headers) => {
+    const token = tokenStore.get();
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    return headers;
+  },
+});
+
+// Single-flight refresh: concurrent 401s share one refresh attempt so a rotating
+// refresh token is not invalidated by parallel refreshes.
+let refreshPromise: Promise<boolean> | null = null;
+async function runRefresh(): Promise<boolean> {
+  const refreshToken = tokenStore.getRefresh();
+  if (!refreshToken) return false;
+  try {
+    const response = await fetch(`${authBase}/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: refreshToken }),
+    });
+    if (!response.ok) return false;
+    const tokens = (await response.json())?.tokens;
+    if (!tokens?.AccessToken) return false;
+    tokenStore.set(tokens.AccessToken);
+    if (tokens.RefreshToken) tokenStore.setRefresh(tokens.RefreshToken);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const baseQueryWithReauth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQueryError> = async (args, apiCtx, extraOptions) => {
+  let result = await rawBaseQuery(args, apiCtx, extraOptions);
+  if (result.error?.status === 401 && tokenStore.getRefresh()) {
+    if (!refreshPromise) refreshPromise = runRefresh().finally(() => { refreshPromise = null; });
+    if (await refreshPromise) {
+      result = await rawBaseQuery(args, apiCtx, extraOptions);
+    } else {
+      tokenStore.clear();
+      tokenStore.clearRefresh();
+      window.dispatchEvent(new CustomEvent('drivewell:session-expired'));
+    }
+  }
+  return result;
+};
+
 export const apiSlice = createApi({
   reducerPath: 'drivewellApi',
-  baseQuery: fetchBaseQuery({
-    baseUrl: '',
-    prepareHeaders: (headers) => {
-      const token = tokenStore.get();
-      if (token) headers.set('Authorization', `Bearer ${token}`);
-      return headers;
-    },
-  }),
+  baseQuery: baseQueryWithReauth,
   tagTypes: ['Vehicles', 'Bookings', 'Tickets'],
   endpoints: (builder) => ({
     read: builder.query<unknown, string>({ query: (url) => url, providesTags: (_r, _e, url) => url.includes('/tickets') ? ['Tickets'] : url.includes('booking') ? ['Bookings'] : ['Vehicles'] }),

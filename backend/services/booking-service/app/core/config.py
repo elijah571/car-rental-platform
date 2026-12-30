@@ -31,6 +31,13 @@ def _http_url(value: str | None) -> str | None:
     return value
 
 
+def _validate_signing_secret(value: SecretStr) -> SecretStr:
+    secret = value.get_secret_value()
+    if len(secret) < 32 or "replace_with" in secret.lower() or "replace_me" in secret.lower():
+        raise ValueError("must be at least 32 characters and not a placeholder value")
+    return value
+
+
 class Settings(BaseSettings):
     jwt_secret: SecretStr = Field(validation_alias="JWT_SECRET")
     car_service_url: str = Field(default="http://127.0.0.1:8002", validation_alias="CAR_SERVICE_URL")
@@ -73,6 +80,8 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_service_urls(cls, value: str | None) -> str | None:
         return _http_url(value)
+
+    _validate_secret = field_validator("jwt_secret", mode="after")(_validate_signing_secret)
 
     model_config = SettingsConfigDict(
         env_file=_ENV_FILE,

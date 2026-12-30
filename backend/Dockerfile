@@ -29,4 +29,6 @@ COPY deploy/start.sh /usr/local/bin/start-backend
 RUN chmod +x /usr/local/bin/start-backend
 
 EXPOSE 10000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD python -c "from urllib.request import urlopen; urlopen('http://127.0.0.1:10000/health', timeout=3)" || exit 1
 CMD ["/usr/local/bin/start-backend"]

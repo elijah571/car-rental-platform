@@ -2,8 +2,15 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qsl, quote_plus, urlencode, urlsplit, urlunsplit
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _validate_signing_secret(value: SecretStr) -> SecretStr:
+    secret = value.get_secret_value()
+    if len(secret) < 32 or "replace_with" in secret.lower() or "replace_me" in secret.lower():
+        raise ValueError("must be at least 32 characters and not a placeholder value")
+    return value
 
 
 _ENV_FILE = next(
@@ -28,6 +35,7 @@ class Settings(BaseSettings):
     auth_service_api_key: SecretStr | None = Field(default=None, validation_alias="AUTH_SERVICE_API_KEY")
     jwt_secret: SecretStr = Field(validation_alias="JWT_SECRET")
     jwt_refresh_secret: SecretStr = Field(validation_alias="JWT_REFRESH_SECRET")
+    kyc_encryption_key: SecretStr | None = Field(default=None, validation_alias="KYC_ENCRYPTION_KEY")
     jwt_access_expire: str = Field(default="50m", validation_alias="JWT_ACCESS_EXPIRE")
     jwt_refresh_expire: str = Field(default="7d", validation_alias="JWT_REFRESH_EXPIRE")
     redis_url: SecretStr | None = Field(default=None, validation_alias="REDIS_URL")
@@ -57,6 +65,8 @@ class Settings(BaseSettings):
     )
 
     model_config = SettingsConfigDict(env_file=_ENV_FILE, env_file_encoding="utf-8", extra="ignore")
+
+    _validate_secrets = field_validator("jwt_secret", "jwt_refresh_secret", mode="after")(_validate_signing_secret)
 
     @property
     def database_url(self) -> str:
