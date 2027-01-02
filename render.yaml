@@ -29,10 +29,12 @@ services:
       - key: AUTH_ALLOW_DEV_VERIFICATION_CODE
         value: "false"
       # Managed data stores.
+      # DATABASE_URL points at an external Neon Postgres. Set it in the Render
+      # dashboard (Environment tab) to the full Neon connection string, e.g.
+      #   postgresql://<user>:<pass>@<host>.neon.tech/<db>?sslmode=require
+      # The app normalizes it to asyncpg and ssl=require automatically.
       - key: DATABASE_URL
-        fromDatabase:
-          name: drivewell-db
-          property: connectionString
+        sync: false
       - key: REDIS_URL
         fromService:
           name: drivewell-redis
@@ -89,8 +91,5 @@ services:
     maxmemoryPolicy: noeviction
     ipAllowList: []
 
-databases:
-  - name: drivewell-db
-    databaseName: drivewell
-    user: drivewell
-    plan: basic-256mb
+# No `databases:` block: Postgres is hosted externally on Neon and wired in via
+# the DATABASE_URL environment variable (set in the Render dashboard).
