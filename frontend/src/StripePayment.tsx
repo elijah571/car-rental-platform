@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Elements, PaymentElement, useElements, useStripe } from '@stripe/react-stripe-js';
 import { loadStripe } from '@stripe/stripe-js';
 import { LockKeyhole } from 'lucide-react';
+import { notify } from './notify';
 
 const stripeKey = import.meta.env.VITE_STRIPE_PUBLISHABLE_KEY || '';
 const stripePromise = stripeKey.startsWith('pk_') && !stripeKey.includes('replace_me') ? loadStripe(stripeKey) : null;
@@ -27,12 +28,14 @@ function PaymentForm({ bookingId }: { bookingId: string }) {
       redirect: 'if_required',
     });
     if (result.error) {
-      setMessage(result.error.message || 'Payment could not be completed.');
+      const reason = result.error.message || 'Payment could not be completed.';
+      setMessage(reason);
+      notify.error(reason);
       setBusy(false);
       return;
     }
     window.location.assign(`/?payment=return&booking_id=${bookingId}`);
   }
 
-  return <div className="stripe-form"><PaymentElement /><button className="btn btn-primary full" disabled={!stripe || busy} onClick={() => void pay()}>{busy ? 'Confirming payment…' : 'Pay securely'} <LockKeyhole size={15} /></button>{message && <p className="inline-error">{message}</p>}</div>;
+  return <div className="stripe-form"><PaymentElement /><button className="btn btn-primary full" disabled={!stripe || busy} aria-busy={busy} onClick={() => void pay()}>{busy ? 'Confirming payment…' : 'Pay securely'} <LockKeyhole size={15} /></button>{message && <p className="inline-error">{message}</p>}</div>;
 }
