@@ -61,3 +61,4 @@
 .account-name{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:640px){.account-name{max-width:72px}}
 @media(max-width:340px){.account-nav .avatar{display:none}}
+.vehicle-search input::-webkit-search-cancel-button{display:none}

@@ -340,6 +340,9 @@ export default function App() {
     setShowHowItWorks(true);
   }
 
+  // Account pages load their data when they mount, so they mount only once there is a session.
+  const signedIn = Boolean(tokenStore.get());
+
   return <>
     <div className="app-shell">
       {page === 'admin' ? <AdminShell vehicles={vehicles} onVehicle={setVehicles} onExit={() => setPage('explore')} onHowItWorks={openHowItWorks} setError={setError} /> : <>
@@ -362,9 +365,10 @@ export default function App() {
           {page === 'results' && <Results vehicles={visibleVehicles} categories={categories} brands={brands} filter={filter} setFilter={setFilter} brandFilter={brandFilter} onBrandChange={(brand) => void findCars(undefined, brand === 'All brands' ? '' : brand)} rateFilter={rateFilter} setRateFilter={setRateFilter} sortBy={sortBy} setSortBy={setSortBy} loading={loading || !hasSearched} onSelect={(v) => { setSelected(v); setPage('detail'); }} />}
           {page === 'detail' && selected && <Detail vehicle={selected} pickup={pickup} onBack={() => setPage('results')} onBook={() => void startBooking(selected)} loading={loading} />}
           {page === 'checkout' && selected && <Checkout booking={activeBooking} vehicle={selected} pickup={pickup} durationHours={durationHours} setDurationHours={setDurationHours} clientSecret={clientSecret} onCreateBooking={createCheckoutBooking} onPay={beginPayment} loading={loading} onBack={() => { if (activeBooking) void openBookings(); else setPage('detail'); }} />}
-          {page === 'bookings' && <Bookings bookings={bookings} onRefresh={loadBookings} onReceipt={openReceipt} onCheckPayment={(id) => syncPaymentUntilSettled(id)} onPay={(booking) => void resumePayment(booking)} onExplore={() => navigate('explore')} onReturn={async (booking) => { try { await api.requestBookingReturn(booking.id); await loadBookings(); setNotice('Return reported. The support team will inspect the vehicle before it is listed again.'); } catch (e) { setError((e as Error).message); } }} />}
-          {page === 'account' && <Account email={accountEmail} onLogout={logout} onAdmin={() => navigate('admin')} onSupport={() => navigate('support')} onPasswordChanged={() => { setAccountEmail(''); setPage('explore'); setView('login'); setNotice('Password changed. Sign in with your new password.'); }} />}
-          {page === 'support' && <SupportCenter onError={setError} />}
+          {['bookings', 'account', 'support'].includes(page) && !signedIn && <SignInPrompt onSignIn={() => setView('login')} />}
+          {page === 'bookings' && signedIn && <Bookings bookings={bookings} onRefresh={loadBookings} onReceipt={openReceipt} onCheckPayment={(id) => syncPaymentUntilSettled(id)} onPay={(booking) => void resumePayment(booking)} onExplore={() => navigate('explore')} onReturn={async (booking) => { try { await api.requestBookingReturn(booking.id); await loadBookings(); setNotice('Return reported. The support team will inspect the vehicle before it is listed again.'); } catch (e) { setError((e as Error).message); } }} />}
+          {page === 'account' && signedIn && <Account email={accountEmail} onLogout={logout} onAdmin={() => navigate('admin')} onSupport={() => navigate('support')} onPasswordChanged={() => { setAccountEmail(''); setPage('explore'); setView('login'); setNotice('Password changed. Sign in with your new password.'); }} />}
+          {page === 'support' && signedIn && <SupportCenter onError={setError} />}
         </main>
         <footer className="footer"><span>DRIVEWELL / YOUR JOURNEY, WELL TAKEN</span><span>Clear pricing. Confident journeys.</span><span>© 2026 Drivewell</span></footer>
       </>}
@@ -379,6 +383,10 @@ export default function App() {
     {view && <AuthDialog mode={view} email={accountEmail} onClose={() => setView(null)} onSwitch={setView} onSubmit={handleAuth} />}
     {kycPrompt && <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setKycPrompt(null); }}><section className="confirm-modal kyc-required-modal" role="alertdialog" aria-modal="true" aria-labelledby="kyc-required-title" aria-describedby="kyc-required-message"><button className="modal-close" aria-label="Close verification notice" onClick={() => setKycPrompt(null)}><X size={19} /></button><span className="auth-icon"><ShieldCheck size={23} /></span><p className="eyebrow">VERIFICATION REQUIRED</p><h2 id="kyc-required-title">Complete driver verification to rent</h2><p id="kyc-required-message" className="muted">{kycPrompt.message}</p><p className="kyc-approval-note">Your rental stays blocked until an administrator approves both required documents.</p><div className="form-actions"><button className="btn btn-outline" onClick={() => setKycPrompt(null)}>Not now</button><button className="btn btn-primary" onClick={() => { setKycPrompt(null); setPage('account'); }}> {kycPrompt.status === 'pending' ? 'View verification status' : 'Submit documents'} <ArrowRight size={15} /></button></div></section></div>}
   </>;
+}
+
+function SignInPrompt({ onSignIn }: { onSignIn: () => void }) {
+  return <section className="wrap page-content"><div className="empty-state booking-empty"><LockKeyhole size={32} /><h3>Sign in to continue</h3><p>Your bookings, account, and support conversations are private to you.</p><button className="btn btn-primary" onClick={onSignIn}>Sign in <ArrowRight size={15} /></button></div></section>;
 }
 
 function Landing({ findCars }: { findCars: (category?: string) => void }) {
