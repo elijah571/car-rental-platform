@@ -15,7 +15,11 @@ def next_booking_status(
 ) -> str:
     if action == "cancel" and current == "pending":
         return "cancelled"
-    if action == "start" and current == "confirmed" and pickup_at <= now < return_at:
+    if action == "start" and current == "confirmed":
+        if now < pickup_at:
+            raise ValueError("Cannot start this rental before its pickup time.")
+        if now >= return_at:
+            raise ValueError("Cannot start this rental because its rental period has ended.")
         return "active"
     if action == "return" and current == "active":
         return "awaiting_inspection"

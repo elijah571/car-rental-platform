@@ -3,6 +3,9 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Installed first and identically in every service, so Docker downloads uv only once.
+RUN pip install --no-cache-dir --timeout 120 --retries 10 uv
+
 WORKDIR /workspace/services/booking-service
 
 COPY shared/platform-security /workspace/shared/platform-security
@@ -11,8 +14,7 @@ COPY services/booking-service/app ./app
 COPY services/booking-service/alembic.ini ./alembic.ini
 COPY services/booking-service/alembic ./alembic
 
-RUN pip install --no-cache-dir uv \
-    && uv sync --locked --no-dev \
+RUN UV_HTTP_TIMEOUT=300 uv sync --locked --no-dev \
     && useradd --create-home --uid 10001 appuser \
     && chown -R appuser:appuser /workspace
 USER appuser

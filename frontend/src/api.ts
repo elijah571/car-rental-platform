@@ -89,22 +89,23 @@ const baseQueryWithReauth: BaseQueryFn<string | FetchArgs, unknown, FetchBaseQue
 export const apiSlice = createApi({
   reducerPath: 'drivewellApi',
   baseQuery: baseQueryWithReauth,
-  tagTypes: ['Vehicles', 'Bookings', 'Tickets'],
   endpoints: (builder) => ({
-    read: builder.query<unknown, string>({ query: (url) => url, providesTags: (_r, _e, url) => url.includes('/tickets') ? ['Tickets'] : url.includes('booking') ? ['Bookings'] : ['Vehicles'] }),
-    write: builder.mutation<unknown, Call>({ query: ({ url, method = 'POST', body, headers }) => ({ url, method, body, headers }), invalidatesTags: (_r, _e, call) => call.url.includes('/tickets') ? ['Tickets'] : call.url.includes('booking') ? ['Bookings'] : ['Vehicles'] }),
+    // Reads are mutations on purpose: page handlers need fresh server data on every call
+    // (refresh buttons, payment checks, 3s support polling). A cached query returned stale
+    // data, and resolved to undefined when a write cleared the cache during a read.
+    read: builder.mutation<unknown, string>({ query: (url) => url }),
+    write: builder.mutation<unknown, Call>({ query: ({ url, method = 'POST', body, headers }) => ({ url, method, body, headers }) }),
   }),
 });
 
-export const { useReadQuery, useLazyReadQuery, useWriteMutation } = apiSlice;
 async function get<T>(url: string): Promise<T> {
-  try { return await window.__drivewellDispatch!(apiSlice.endpoints.read.initiate(url, { subscribe: false })).unwrap() as T; }
+  try { return await window.__drivewellDispatch!(apiSlice.endpoints.read.initiate(url, { track: false })).unwrap() as T; }
   catch (error) { throw requestError(error); }
 }
 async function post<T>(url: string, body: unknown, method = 'POST', headers?: Record<string, string>, successMessage?: string): Promise<T> {
   const dispatch = window.__drivewellDispatch!;
   try {
-    const result = await dispatch(apiSlice.endpoints.write.initiate({ url, body, method, headers })).unwrap() as T;
+    const result = await dispatch(apiSlice.endpoints.write.initiate({ url, body, method, headers }, { track: false })).unwrap() as T;
     if (successMessage) announceToast({ type: 'success', message: successMessage });
     return result;
   } catch (error) {
@@ -115,7 +116,7 @@ async function post<T>(url: string, body: unknown, method = 'POST', headers?: Re
 }
 function requestError(error: any) { const message = error?.data?.detail; return new Error(typeof message === 'string' ? message : error?.error || 'The request could not be completed.'); }
 
-// Existing page handlers use this small facade; all transport, auth headers, cache, and invalidation are RTK Query managed.
+// Existing page handlers use this small facade; all transport, auth headers, and session refresh are RTK Query managed.
 export const api = {
   async auth(path: string, body: unknown) { return post<{ message?: string; verification_code?: string; user?: { id: string; email: string; name: string; role: string }; tokens?: Record<string, string> }>(`${authBase}${path}`, body); },
   vehicles() { return get<Vehicle[]>(`${carBase}?limit=250`); },

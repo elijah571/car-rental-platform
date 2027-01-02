@@ -8,7 +8,7 @@ const recoverBookingId = process.env.E2E_RECOVER_BOOKING_ID;
 const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || '/usr/bin/google-chrome';
 
 if (!userEmail || !adminEmail || !password) {
-  throw new Error('Set E2E_USER_EMAIL, E2E_ADMIN_EMAIL, and E2E_PASSWORD.');
+  throw new Error('Set E2E_USER_EMAIL (a customer with both verification documents approved), E2E_ADMIN_EMAIL, and E2E_PASSWORD (shared by both accounts).');
 }
 
 const browser = await chromium.launch({ headless: true, executablePath, args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -43,7 +43,7 @@ try {
 
   if (await page.locator('#rental-duration').count()) throw new Error('Rental duration selector should only appear in checkout.');
   const availabilityPromise = page.waitForResponse((response) => response.url().includes('/api/bookings/availability') && response.request().method() === 'GET');
-  await page.getByRole('button', { name: /Find a car/i }).click();
+  await page.getByRole('button', { name: 'Browse available cars' }).click();
   const availabilityResponse = await availabilityPromise;
   if (!availabilityResponse.ok()) throw new Error(`Availability request failed (${availabilityResponse.status()}).`);
   availableVehicles = await availabilityResponse.json();
@@ -81,21 +81,21 @@ try {
   }
 
   await page.getByRole('link', { name: /Driveflow Car Rental Platform/i }).click();
-  const pickupValue = await page.locator('input[type="datetime-local"]').inputValue();
-  const pickupInstant = new Date(pickupValue);
+  const pickupInstant = new Date(Date.now() + 86_400_000);
   const weekAvailability = new URLSearchParams({ pickup_at: pickupInstant.toISOString(), return_at: new Date(pickupInstant.getTime() + 168 * 3_600_000).toISOString() });
   const weekResponse = await page.request.get(`${baseURL}/api/bookings/availability?${weekAvailability}`);
   if (!weekResponse.ok()) throw new Error('Could not find vehicles for the seven-day checkout test.');
   const weekVehicles = await weekResponse.json();
   const checkoutVehicle = weekVehicles[0];
   if (!checkoutVehicle) throw new Error('No vehicle was available for a seven-day rental test.');
-  await page.getByRole('button', { name: /Find a car/i }).click();
+  await page.getByRole('button', { name: 'Browse available cars' }).click();
   await page.locator('.vehicle-card').filter({ hasText: `${checkoutVehicle.make} ${checkoutVehicle.model}` }).first().getByRole('button', { name: /View details/i }).click();
   await page.getByRole('button', { name: /Continue to checkout/i }).click();
   await page.getByRole('heading', { name: 'Review your rental', exact: true }).waitFor();
   await page.locator('#rental-duration').selectOption('168');
   await page.getByText('Estimated total').waitFor();
-  await page.getByRole('button', { name: /Reserve & continue to payment/i }).click();
+  await page.locator('.agreement-consent input').check();
+  await page.getByRole('button', { name: /Accept, reserve & continue/i }).click();
   await page.getByRole('heading', { name: 'Secure checkout', exact: true }).waitFor();
   if (!createdBookingId) throw new Error('The booking request succeeded in the UI but no booking ID was returned.');
   const expectedTotal = Math.round(Number(checkoutVehicle.hourly_rate) * 100 * 168);
@@ -111,10 +111,11 @@ try {
 
   await page.getByRole('button', { name: new RegExp(userEmail.split('@')[0], 'i') }).click();
   await page.getByRole('heading', { name: 'Your account', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Security' }).click();
   await page.getByLabel('Current password').fill('intentionally-incorrect');
   await page.getByLabel('New password').fill('Unchanged-test-password-987!');
   await page.getByRole('button', { name: /Update password/i }).click();
-  await page.getByText(/Current password is incorrect/i).waitFor();
+  await page.getByText(/Current password is incorrect/i).first().waitFor();
   passed.push('customer account security rejects an incorrect current password');
 
   await page.getByRole('navigation').getByRole('button', { name: 'Help & support' }).click();
@@ -122,12 +123,12 @@ try {
   createdSubject = subject;
   await page.locator('input[name="subject"]').fill(subject);
   await page.locator('textarea[name="message"]').fill('Temporary end-to-end support request.');
-  await page.getByRole('button', { name: 'Open support ticket' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
   await page.getByRole('heading', { name: subject, exact: true }).waitFor();
   await page.getByRole('button', { name: 'Reply to this message' }).first().click();
   await page.locator('textarea[name="reply"]').fill('Customer thread reply for end-to-end verification.');
-  await page.getByRole('button', { name: 'Send reply' }).click();
-  await page.getByText('Customer thread reply for end-to-end verification.').waitFor();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.locator('.support-chat-messages').getByText('Customer thread reply for end-to-end verification.').waitFor();
   passed.push('customer support ticket creation and threaded replies');
 
   await page.getByRole('button', { name: new RegExp(userEmail.split('@')[0], 'i') }).click();
@@ -140,7 +141,7 @@ try {
   await page.getByRole('button', { name: 'Sign in' }).click();
   await page.getByText('You are signed in.').waitFor();
   await page.getByRole('button', { name: new RegExp(adminEmail.split('@')[0], 'i') }).click();
-  await page.getByRole('button', { name: /Operations workspace/i }).click();
+  await page.getByRole('button', { name: 'Operations workspace', exact: true }).click();
   await page.getByRole('heading', { name: 'Operations overview', exact: true }).waitFor();
   passed.push('administrator authentication and authorization');
 
@@ -149,27 +150,28 @@ try {
   const userRow = page.locator('tr').filter({ hasText: userEmail });
   await userRow.waitFor();
   await userRow.getByRole('button', { name: 'Disable' }).click();
+  await page.locator('.confirm-modal .btn-primary').click();
   await userRow.getByText('Disabled').waitFor();
   await userRow.getByRole('button', { name: 'Enable' }).click();
-  await userRow.getByText('Active').waitFor();
+  await userRow.getByText('Active', { exact: true }).waitFor();
   passed.push('administrator customer access disable and restore');
 
   if (createdBookingId) {
     await page.locator('.admin-sidebar').getByRole('button', { name: 'Bookings' }).click();
     const bookingRow = page.locator('tr').filter({ hasText: createdBookingId.slice(0, 8).toUpperCase() });
     await bookingRow.waitFor();
-    page.once('dialog', (dialog) => dialog.accept());
     await bookingRow.getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('.confirm-modal .btn-primary').click();
     await bookingRow.getByText('cancelled').waitFor();
     passed.push('administrator cancels temporary unpaid booking hold');
   }
 
   await page.locator('.admin-sidebar').getByRole('button', { name: 'Support' }).click();
   await page.getByRole('button', { name: new RegExp(subject) }).click();
-  await page.getByText('Customer thread reply for end-to-end verification.').waitFor();
+  await page.locator('.support-chat-messages').getByText('Customer thread reply for end-to-end verification.').waitFor();
   await page.locator('textarea[name="reply"]').fill('Administrator response to customer support thread.');
   await page.getByRole('button', { name: /Send reply/i }).click();
-  await page.getByText('Administrator response to customer support thread.').waitFor();
+  await page.locator('.support-chat-messages').getByText('Administrator response to customer support thread.').waitFor();
   await page.getByLabel('Priority').selectOption('high');
   await page.getByLabel('Status').selectOption('in_progress');
   await page.getByLabel('Status').evaluate((select) => {
@@ -177,17 +179,20 @@ try {
   });
   passed.push('administrator support response, priority and status management');
 
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Delete ticket' }).click();
-  await page.getByText('Select a support ticket').waitFor();
+  await page.locator('.confirm-modal .btn-primary').click();
+  await page.getByRole('heading', { name: 'Select a conversation' }).waitFor();
+  await page.getByRole('button', { name: new RegExp(subject) }).waitFor({ state: 'detached' });
   passed.push('administrator support ticket deletion');
 
   const staleTestTickets = page.getByRole('button', { name: /Customer-admin E2E/ });
   while (await staleTestTickets.count()) {
+    const remaining = await staleTestTickets.count();
     await staleTestTickets.first().click();
-    page.once('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Delete ticket' }).click();
-    await page.getByText('Select a support ticket').waitFor();
+    await page.locator('.confirm-modal .btn-primary').click();
+    await page.getByRole('heading', { name: 'Select a conversation' }).waitFor();
+    await staleTestTickets.nth(remaining - 1).waitFor({ state: 'detached' });
   }
 
   console.log(JSON.stringify({ passed, failures }, null, 2));

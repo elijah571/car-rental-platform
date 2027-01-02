@@ -42,7 +42,7 @@ try {
   passed.push('customer bookings page');
 
   await page.getByRole('button', { name: new RegExp(email.split('@')[0], 'i') }).click();
-  await page.getByRole('button', { name: /Operations workspace/i }).click();
+  await page.getByRole('button', { name: 'Operations workspace', exact: true }).click();
   await page.getByRole('heading', { name: 'Operations overview', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Customers' }).click();
   await page.getByRole('heading', { name: 'Customer accounts', exact: true }).waitFor();
@@ -63,6 +63,7 @@ try {
   await page.getByRole('button', { name: 'Save changes' }).click();
   await vehicleRow.getByText(/Blue/).waitFor();
   await vehicleRow.getByRole('button', { name: 'Delete' }).click();
+  await page.locator('.confirm-modal .btn-primary').click();
   await vehicleRow.getByText('retired').waitFor();
   passed.push('admin vehicle create/read/update/delete');
 
@@ -71,33 +72,33 @@ try {
   const subject = `Browser support test ${Date.now()}`;
   await page.locator('input[name="subject"]').fill(subject);
   await page.locator('textarea[name="message"]').fill('Temporary browser smoke test ticket.');
-  await page.getByRole('button', { name: 'Open support ticket' }).click();
+  await page.getByRole('button', { name: 'Start conversation' }).click();
   await page.getByRole('heading', { name: subject, exact: true }).waitFor();
 
   await page.getByRole('button', { name: new RegExp(email.split('@')[0], 'i') }).click();
-  await page.getByRole('button', { name: /Operations workspace/i }).click();
+  await page.getByRole('button', { name: 'Operations workspace', exact: true }).click();
   await page.getByRole('button', { name: 'Support' }).click();
   await page.getByRole('button', { name: new RegExp(subject) }).click();
   await page.getByLabel('Priority').selectOption('high');
   await page.locator('textarea[name="reply"]').fill('Support reply from browser smoke test.');
   await page.getByRole('button', { name: /Send reply/i }).click();
-  await page.getByText('Support reply from browser smoke test.').waitFor();
+  await page.locator('.support-chat-messages').getByText('Support reply from browser smoke test.').waitFor();
 
   await page.locator('.admin-brand').click();
   await page.getByRole('button', { name: 'Help & support' }).click();
   await page.getByRole('button', { name: new RegExp(subject) }).click();
   await page.getByRole('button', { name: 'Reply to this message' }).last().click();
   await page.locator('textarea[name="reply"]').fill('Thread follow-up from browser smoke test.');
-  await page.getByRole('button', { name: 'Send reply' }).click();
-  await page.getByText('Thread follow-up from browser smoke test.').waitFor();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.locator('.support-chat-messages').getByText('Thread follow-up from browser smoke test.').waitFor();
 
   await page.getByRole('button', { name: new RegExp(email.split('@')[0], 'i') }).click();
-  await page.getByRole('button', { name: /Operations workspace/i }).click();
+  await page.getByRole('button', { name: 'Operations workspace', exact: true }).click();
   await page.getByRole('button', { name: 'Support' }).click();
   await page.getByRole('button', { name: new RegExp(subject) }).click();
-  page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Delete ticket' }).click();
-  await page.getByText('Select a support ticket').waitFor();
+  await page.locator('.confirm-modal .btn-primary').click();
+  await page.getByRole('heading', { name: 'Select a conversation' }).waitFor();
   passed.push('support ticket and threaded chat CRUD');
 
   await page.getByRole('button', { name: 'Bookings' }).click();
