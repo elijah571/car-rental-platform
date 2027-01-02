@@ -1,5 +1,6 @@
 import { createApi, fetchBaseQuery } from '@reduxjs/toolkit/query/react';
 import type { BaseQueryFn, FetchArgs, FetchBaseQueryError } from '@reduxjs/toolkit/query';
+import { trackAction } from './notify';
 import type { Booking, Receipt, SupportTicket, Vehicle } from './types';
 
 const authBase = import.meta.env.VITE_AUTH_API_URL || '/api/auth';
@@ -16,10 +17,16 @@ export const tokenStore = {
 };
 
 type Call = { url: string; body?: unknown; method?: string; headers?: Record<string, string> };
-type ToastDetail = { type: 'success' | 'error'; message: string };
-function announceToast(detail: ToastDetail) {
-  window.dispatchEvent(new CustomEvent<ToastDetail>('drivewell:toast', { detail }));
-}
+type Feedback = {
+  method?: string;
+  headers?: Record<string, string>;
+  /** Shown while a slow request is running. */
+  pending?: string;
+  /** Shown when the request succeeds. */
+  success?: string;
+  /** Set when the page handler reports the failure itself. */
+  quietErrors?: boolean;
+};
 const rawBaseQuery = fetchBaseQuery({
   baseUrl: '',
   prepareHeaders: (headers) => {
@@ -102,34 +109,49 @@ async function get<T>(url: string): Promise<T> {
   try { return await window.__drivewellDispatch!(apiSlice.endpoints.read.initiate(url, { track: false })).unwrap() as T; }
   catch (error) { throw requestError(error); }
 }
-async function post<T>(url: string, body: unknown, method = 'POST', headers?: Record<string, string>, successMessage?: string): Promise<T> {
-  const dispatch = window.__drivewellDispatch!;
+async function post<T>(url: string, body: unknown, { method = 'POST', headers, pending, success, quietErrors }: Feedback = {}): Promise<T> {
+  const action = trackAction(pending);
   try {
-    const result = await dispatch(apiSlice.endpoints.write.initiate({ url, body, method, headers }, { track: false })).unwrap() as T;
-    if (successMessage) announceToast({ type: 'success', message: successMessage });
+    const result = await window.__drivewellDispatch!(apiSlice.endpoints.write.initiate({ url, body, method, headers }, { track: false })).unwrap() as T;
+    action.success(success);
     return result;
   } catch (error) {
     const normalized = requestError(error);
-    announceToast({ type: 'error', message: normalized.message });
+    action.error(quietErrors ? undefined : normalized.message);
     throw normalized;
   }
 }
-function requestError(error: any) { const message = error?.data?.detail; return new Error(typeof message === 'string' ? message : error?.error || 'The request could not be completed.'); }
+function requestError(error: any) {
+  const detail = error?.data?.detail;
+  if (typeof detail === 'string') return new Error(detail);
+  // FastAPI validation errors arrive as a list of field problems.
+  if (Array.isArray(detail) && detail[0]?.msg) return new Error(`${String(detail[0].loc?.at(-1) ?? 'Input').replaceAll('_', ' ')}: ${detail[0].msg}`);
+  if (error?.status === 'FETCH_ERROR') return new Error('We could not reach the server. Check your connection and try again.');
+  if (Number(error?.originalStatus ?? error?.status) >= 500) return new Error('The server is busy or restarting. Please try again in a moment.');
+  return new Error('The request could not be completed.');
+}
+
+const authPending: Record<string, string> = {
+  '/login': 'Signing you in…', '/register': 'Creating your account…', '/confirm': 'Verifying your email…', '/resend-code': 'Sending a new code…',
+  '/forgot-password': 'Sending a reset code…', '/reset-password': 'Resetting your password…', '/change-password': 'Updating your password…',
+};
+const carName = (payload: Record<string, unknown>) => [payload.make, payload.model].filter(Boolean).join(' ') || 'Vehicle';
+const words = (value: unknown) => String(value).replaceAll('_', ' ');
 
 // Existing page handlers use this small facade; all transport, auth headers, and session refresh are RTK Query managed.
 export const api = {
-  async auth(path: string, body: unknown) { return post<{ message?: string; verification_code?: string; user?: { id: string; email: string; name: string; role: string }; tokens?: Record<string, string> }>(`${authBase}${path}`, body); },
+  async auth(path: string, body: unknown) { return post<{ message?: string; verification_code?: string; user?: { id: string; email: string; name: string; role: string }; tokens?: Record<string, string> }>(`${authBase}${path}`, body, { pending: authPending[path], quietErrors: true }); },
   vehicles() { return get<Vehicle[]>(`${carBase}?limit=250`); },
   vehicle(id: string) { return get<Vehicle>(`${carBase}/${id}`); },
-  createVehicle(payload: Record<string, unknown>) { return post<Vehicle>(carBase, payload, 'POST', undefined, 'Vehicle added to your fleet.'); },
-  updateVehicle(id: string, payload: Record<string, unknown>) { return post<Vehicle>(`${carBase}/${id}`, payload, 'PATCH', undefined, 'Vehicle details updated.'); },
-  deleteVehicle(id: string) { return post<Vehicle>(`${carBase}/${id}`, {}, 'DELETE', undefined, 'Vehicle retired from the fleet.'); },
+  createVehicle(payload: Record<string, unknown>) { return post<Vehicle>(carBase, payload, { pending: 'Adding vehicle…', success: `${carName(payload)} added to your fleet.` }); },
+  updateVehicle(id: string, payload: Record<string, unknown>) { return post<Vehicle>(`${carBase}/${id}`, payload, { method: 'PATCH', pending: 'Saving vehicle…', success: `${carName(payload)} updated.` }); },
+  deleteVehicle(id: string) { return post<Vehicle>(`${carBase}/${id}`, {}, { method: 'DELETE', pending: 'Retiring vehicle…', success: 'Vehicle retired from the fleet.' }); },
   availability(pickup: string, returnTime: string, make?: string) { const query = new URLSearchParams({ pickup_at: pickup, return_at: returnTime, limit: '250' }); if (make) query.set('make', make); return get<Vehicle[]>(`${bookingBase}/availability?${query}`); },
-  createBooking(vehicleId: string, pickup: string, returnTime: string) { return post<Booking>(bookingBase, { vehicle_id: vehicleId, pickup_at: pickup, return_at: returnTime, agreement_accepted: true, agreement_version: 'draft-1' }, 'POST', undefined, 'Booking created. Continue to secure checkout.'); },
+  createBooking(vehicleId: string, pickup: string, returnTime: string) { return post<Booking>(bookingBase, { vehicle_id: vehicleId, pickup_at: pickup, return_at: returnTime, agreement_accepted: true, agreement_version: 'draft-1' }, { pending: 'Reserving your car…', success: 'Car reserved for 15 minutes. Complete payment to confirm.' }); },
   kycStatus() { return get<KycStatus>(`${authBase}/kyc`); },
-  uploadKycDocument(type: 'driver_license' | 'identity_document', file: File) { const body = new FormData(); body.append('file', file); return post(`${authBase}/kyc/documents/${type}`, body, 'POST', undefined, 'Verification document submitted for review.'); },
+  uploadKycDocument(type: 'driver_license' | 'identity_document', file: File) { const body = new FormData(); body.append('file', file); return post(`${authBase}/kyc/documents/${type}`, body, { pending: 'Uploading your document…', success: `${type === 'driver_license' ? 'Driver licence' : 'Identity document'} submitted for review.` }); },
   kycReviews() { return get<KycReview[]>(`${authBase}/admin/kyc`); },
-  reviewKycDocument(id: string, decision: 'approved' | 'rejected', note: string) { return post(`${authBase}/admin/kyc/documents/${id}/review`, { decision, note }, 'POST', undefined, `Document ${decision}.`); },
+  reviewKycDocument(id: string, decision: 'approved' | 'rejected', note: string) { return post(`${authBase}/admin/kyc/documents/${id}/review`, { decision, note }, { pending: 'Saving your decision…', success: `Document ${decision}.` }); },
   async kycDocument(id: string) {
     const load = () => fetch(`${authBase}/admin/kyc/documents/${id}`, { headers: { Authorization: `Bearer ${tokenStore.get()}` }, cache: 'no-store' });
     let response = await load();
@@ -140,22 +162,28 @@ export const api = {
   bookings() { return get<Booking[]>(bookingBase); },
   operationsBookings(status?: string) { const query = new URLSearchParams(); if (status) query.set('status', status); return get<Booking[]>(`${bookingBase}/operations${query.size ? `?${query}` : ''}`); },
   bookingAction(id: string, action: 'cancel' | 'start' | 'return' | 'inspection', payload?: unknown) {
-    const success = { cancel: 'Booking cancelled.', start: 'Rental started.', return: 'Vehicle return recorded.', inspection: 'Inspection submitted.' }[action];
-    return post<Booking>(`${bookingBase}/${id}/${action}`, payload ?? {}, 'POST', undefined, success);
+    const success = { cancel: 'Booking cancelled.', start: 'Rental started.', return: 'Vehicle return recorded.', inspection: 'Inspection approved. The vehicle is listed again.' }[action];
+    return post<Booking>(`${bookingBase}/${id}/${action}`, payload ?? {}, { pending: 'Updating booking…', success });
   },
-  requestBookingReturn(id: string) { return post<Booking>(`${bookingBase}/${id}/return-request`, {}); },
+  requestBookingReturn(id: string) { return post<Booking>(`${bookingBase}/${id}/return-request`, {}, { pending: 'Reporting your return…', success: 'Return reported. Our team will inspect the vehicle next.' }); },
   booking(id: string) { return get<Booking>(`${bookingBase}/${id}`); },
   receipt(id: string) { return get<Receipt>(`${bookingBase}/${id}/receipt`); },
-  paymentIntent(id: string) { return post<{ client_secret: string; amount_minor: number; currency: string }>(`${bookingBase}/${id}/payment-intent`, {}, 'POST', { 'Idempotency-Key': `drivewell-${id}` }, 'Secure checkout is ready.'); },
-  syncPayment(id: string) { return post<{ booking_id: string; booking_status: string; payment_status: string }>(`${bookingBase}/${id}/payment-status`, {}); },
+  paymentIntent(id: string) { return post<{ client_secret: string; amount_minor: number; currency: string }>(`${bookingBase}/${id}/payment-intent`, {}, { headers: { 'Idempotency-Key': `drivewell-${id}` }, pending: 'Preparing secure payment…' }); },
+  syncPayment(id: string) { return post<{ booking_id: string; booking_status: string; payment_status: string }>(`${bookingBase}/${id}/payment-status`, {}, { quietErrors: true }); },
   tickets(all = false) { return get<SupportTicket[]>(`${authBase}/support/tickets${all ? '?all_tickets=true' : ''}`); },
-  createTicket(payload: { subject: string; message: string }) { return post<SupportTicket>(`${authBase}/support/tickets`, payload, 'POST', undefined, 'Support conversation created.'); },
-  replyTicket(id: string, body: string, parent_id?: string) { return post(`${authBase}/support/tickets/${id}/messages`, { body, parent_id }, 'POST', undefined, 'Your message was sent.'); },
-  updateTicket(id: string, payload: Record<string, unknown>) { return post<SupportTicket>(`${authBase}/support/tickets/${id}`, payload, 'PATCH', undefined, 'Support ticket updated.'); },
-  deleteTicket(id: string) { return post<void>(`${authBase}/support/tickets/${id}`, {}, 'DELETE', undefined, 'Support ticket deleted.'); },
+  createTicket(payload: { subject: string; message: string }) { return post<SupportTicket>(`${authBase}/support/tickets`, payload, { pending: 'Opening your conversation…', success: 'Conversation started. We will reply here.' }); },
+  replyTicket(id: string, body: string, parent_id?: string) { return post(`${authBase}/support/tickets/${id}/messages`, { body, parent_id }, { pending: 'Sending message…', success: 'Message sent.' }); },
+  updateTicket(id: string, payload: Record<string, unknown>) { return post<SupportTicket>(`${authBase}/support/tickets/${id}`, payload, {
+      method: 'PATCH', pending: 'Updating ticket…',
+      success: payload.status ? `Ticket marked as ${words(payload.status)}.` : payload.priority ? `Priority set to ${words(payload.priority)}.` : payload.assigned_to ? `Ticket assigned to ${payload.assigned_to}.` : 'Ticket unassigned.',
+    }); },
+  deleteTicket(id: string) { return post<void>(`${authBase}/support/tickets/${id}`, {}, { method: 'DELETE', pending: 'Deleting ticket…', success: 'Support ticket deleted.' }); },
   users() { return get<Array<{ id: string; email: string; name: string; role: string; is_active: boolean; is_email_verified: boolean; created_at: string }>>(`${authBase}/admin/users`); },
-  updateUser(id: string, payload: Record<string, unknown>) { return post<{ id: string; email: string; name: string; role: string; is_active: boolean; is_email_verified: boolean; created_at: string }>(`${authBase}/admin/users/${id}`, payload, 'PATCH', undefined, 'Customer account updated.'); },
-  deleteUser(id: string) { return post<void>(`${authBase}/admin/users/${id}`, {}, 'DELETE', undefined, 'Customer account disabled.'); },
+  updateUser(id: string, payload: Record<string, unknown>) { return post<{ id: string; email: string; name: string; role: string; is_active: boolean; is_email_verified: boolean; created_at: string }>(`${authBase}/admin/users/${id}`, payload, {
+      method: 'PATCH', pending: 'Updating account…',
+      success: payload.role ? `Role changed to ${payload.role === 'platform-admin' ? 'administrator' : 'customer'}.` : payload.is_active ? 'Account enabled.' : 'Account disabled.',
+    }); },
+  deleteUser(id: string) { return post<void>(`${authBase}/admin/users/${id}`, {}, { method: 'DELETE', pending: 'Disabling account…', success: 'Account disabled.' }); },
 };
 
 declare global { interface Window { __drivewellDispatch?: (action: unknown) => any } }
